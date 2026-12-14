@@ -24,10 +24,17 @@ public:
     void registerReader();
     void findItemById() const;
     void findReaderByTicket() const;
+
+    bool issueItem(int readerTicket, int itemId);
+    bool returnItem(int itemId);
     void issueItem();
     void returnItem();
+
     void printAvailableItems() const;
     void printActiveLoans() const;
+
+    void runPolymorphismDemo() const;
+
     void save() const;
     void load();
 

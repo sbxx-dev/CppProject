@@ -129,46 +129,53 @@ void Library::findReaderByTicket() const {
 
 // ---------- 5. Выдать издание ----------
 
+bool Library::issueItem(int readerTicket, int itemId) {
+    LibraryItem* item = findItem(itemId);
+    if (!item)                       { println("Ошибка: издание не найдено."); return false; }
+    if (!readerExists(readerTicket)) { println("Ошибка: читатель не найден.");  return false; }
+    if (!item->isAvailable())        { println("Ошибка: издание занято.");      return false; }
+
+    int loanId = generateLoanId();
+    try {
+        loans.emplace_back(loanId, readerTicket, itemId, true);
+        item->setAvailable(false);
+        println("Издание выдано. Номер выдачи:", loanId);
+        return true;
+    } catch (const invalid_argument& e) {
+        println("Ошибка: ", e.what());
+        return false;
+    }
+}
+
 void Library::issueItem() {
     println("\n--- Выдача издания ---");
     int itemId = readInt("id издания: ", 1, 1000000);
     int ticket = readInt("ticket читателя: ", 1, 1000000);
-
-    LibraryItem* item = findItem(itemId);
-    if (!item)                 { println("Ошибка: издание не найдено."); return; }
-    if (!readerExists(ticket)) { println("Ошибка: читатель не найден.");  return; }
-    if (!item->isAvailable())  { println("Ошибка: издание занято.");      return; }
-
-    int loanId = generateLoanId();
-    try {
-        loans.emplace_back(loanId, ticket, itemId, true);
-        item->setAvailable(false);
-        println("Издание выдано. Номер выдачи:", loanId);
-    } catch (const invalid_argument& e) {
-        println("Ошибка: ", e.what());
-    }
+    issueItem(ticket, itemId);
 }
 
 // ---------- 6. Вернуть издание ----------
 
-void Library::returnItem() {
-    println("\n--- Возврат издания ---");
-    int loanId = readInt("id выдачи: ", 1, 1000000);
+bool Library::returnItem(int itemId) {
+    LibraryItem* item = findItem(itemId);
+    if (!item) { println("Ошибка: издание не найдено."); return false; }
 
     for (auto& loan : loans) {
-        if (loan.getId() == loanId) {
-            if (!loan.isActive()) {
-                println("Ошибка: выдача уже закрыта.");
-                return;
-            }
+        if (loan.getItemId() == itemId && loan.isActive()) {
             loan.setActive(false);
-            LibraryItem* item = findItem(loan.getItemId());
-            if (item) item->setAvailable(true);
+            item->setAvailable(true);
             println("Издание успешно возвращено.");
-            return;
+            return true;
         }
     }
-    println("Ошибка: выдача не найдена.");
+    println("Ошибка: издание не выдано (нет активной выдачи).");
+    return false;
+}
+
+void Library::returnItem() {
+    println("\n--- Возврат издания ---");
+    int itemId = readInt("id издания: ", 1, 1000000);
+    returnItem(itemId);
 }
 
 // ---------- 7. Вывести доступные издания ----------
@@ -177,9 +184,26 @@ void Library::printAvailableItems() const {
     println("\n--- Доступные издания ---");
     bool found = false;
     for (const auto& item : items) {
-        if (item->isAvailable()) { item->printInfo(); found = true; }
+        if (item->isAvailable()) {
+            println(item->type());   // УП11: явный полиморфный вызов
+            item->printInfo();
+            found = true;
+        }
     }
     if (!found) println("Нет доступных изданий.");
+}
+
+// ---------- УП11: демонстрация полиморфизма для id=1 и id=2 ----------
+
+void Library::runPolymorphismDemo() const {
+    println("\n--- Демонстрация полиморфизма (id=1, id=2) ---");
+    for (const auto& item : items) {
+        int id = item->getId();
+        if (id == 1 || id == 2) {
+            println("type() = ", item->type());
+            item->printInfo();
+        }
+    }
 }
 
 // ---------- 8. Вывести активные выдачи ----------
@@ -227,75 +251,81 @@ void Library::load() {
     // --- items.txt ---
     {
         ifstream f("items.txt");
-        if (!f) return; // отсутствие файла — без ошибки
-        string line;
-        while (getline(f, line)) {
-            if (line.empty()) continue;
-            auto p = split(line, ';');
-            if (p.size() < 7) {
-                println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
-                continue;
-            }
-            try {
-                string type = p[0];
-                int id      = stoi(p[1]);
-                string title = p[2];
-                int year    = stoi(p[3]);
-                bool avail  = (p[4] == "1");
-                if (type == "Book" || type == "B")
-                    items.push_back(make_unique<Book>(id, title, year, p[5], p[6], avail));
-                else if (type == "Magazine" || type == "M")
-                    items.push_back(make_unique<Magazine>(id, title, year,
-                        stoi(p[5]), stoi(p[6]), avail));
-                else
+        if (f) {
+            string line;
+            while (getline(f, line)) {
+                if (line.empty()) continue;
+                auto p = split(line, ';');
+                if (p.size() < 7) {
                     println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
-            } catch (const std::invalid_argument& e) {
-                println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
-            } catch (const std::out_of_range& e) {
-                println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
+                    continue;
+                }
+                try {
+                    string type = p[0];
+                    int id      = stoi(p[1]);
+                    string title = p[2];
+                    int year    = stoi(p[3]);
+                    bool avail  = (p[4] == "1");
+                    if (type == "Book" || type == "B")
+                        items.push_back(make_unique<Book>(id, title, year, p[5], p[6], avail));
+                    else if (type == "Magazine" || type == "M")
+                        items.push_back(make_unique<Magazine>(id, title, year,
+                            stoi(p[5]), stoi(p[6]), avail));
+                    else
+                        println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
+                } catch (const std::invalid_argument&) {
+                    println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
+                } catch (const std::out_of_range&) {
+                    println("Предупреждение: пропущена повреждённая строка в items.txt: ", line);
+                }
             }
         }
+        // если файла нет — items остаётся пустым, идём дальше
     }
+
     // --- readers.txt ---
     {
         ifstream f("readers.txt");
-        if (!f) return;
-        string line;
-        while (getline(f, line)) {
-            if (line.empty()) continue;
-            auto p = split(line, ';');
-            if (p.size() < 2) {
-                println("Предупреждение: пропущена повреждённая строка в readers.txt: ", line);
-                continue;
-            }
-            try {
-                readers.emplace_back(stoi(p[0]), p[1]);
-            } catch (const std::invalid_argument& e) {
-                println("Предупреждение: пропущена повреждённая строка в readers.txt: ", line);
-            } catch (const std::out_of_range& e) {
-                println("Предупреждение: пропущена повреждённая строка в readers.txt: ", line);
+        if (f) {
+            string line;
+            while (getline(f, line)) {
+                if (line.empty()) continue;
+                auto p = split(line, ';');
+                if (p.size() < 2) {
+                    println("Предупреждение: пропущена повреждённая строка в readers.txt: ", line);
+                    continue;
+                }
+                try {
+                    readers.emplace_back(stoi(p[0]), p[1]);
+                } catch (const std::invalid_argument&) {
+                    println("Предупреждение: пропущена повреждённая строка в readers.txt: ", line);
+                } catch (const std::out_of_range&) {
+                    println("Предупреждение: пропущена повреждённая строка в readers.txt: ", line);
+                }
             }
         }
     }
+
     // --- loans.txt ---
     {
         ifstream f("loans.txt");
-        if (!f) return;
-        string line;
-        while (getline(f, line)) {
-            if (line.empty()) continue;
-            auto p = split(line, ';');
-            if (p.size() < 4) {
-                println("Предупреждение: пропущена повреждённая строка в loans.txt: ", line);
-                continue;
-            }
-            try {
-                loans.emplace_back(stoi(p[0]), stoi(p[1]),
-                                   stoi(p[2]), p[3] == "1");
-            } catch (const std::invalid_argument& e) {
-                println("Предупреждение: пропущена повреждённая строка в loans.txt: ", line);
-            } catch (const std::out_of_range& e) {
-                println("Предупреждение: пропущена повреждённая строка в loans.txt: ", line);
+        if (f) {
+            string line;
+            while (getline(f, line)) {
+                if (line.empty()) continue;
+                auto p = split(line, ';');
+                if (p.size() < 4) {
+                    println("Предупреждение: пропущена повреждённая строка в loans.txt: ", line);
+                    continue;
+                }
+                try {
+                    loans.emplace_back(stoi(p[0]), stoi(p[1]),
+                                       stoi(p[2]), p[3] == "1");
+                } catch (const std::invalid_argument&) {
+                    println("Предупреждение: пропущена повреждённая строка в loans.txt: ", line);
+                } catch (const std::out_of_range&) {
+                    println("Предупреждение: пропущена повреждённая строка в loans.txt: ", line);
+                }
             }
         }
     }
